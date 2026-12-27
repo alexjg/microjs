@@ -1,0 +1,13 @@
+name = "microjs"
+version = "0.1.0"
+defaultTargets = ["MicroJS", "Examples", "emit-js"]
+
+[[lean_lib]]
+name = "MicroJS"
+
+[[lean_lib]]
+name = "Examples"
+
+[[lean_exe]]
+name = "emit-js"
+root = "EmitJS"
