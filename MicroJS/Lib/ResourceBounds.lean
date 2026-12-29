@@ -30,12 +30,13 @@ open MicroJS.Lib
 /-! ### 1. Zero-Allocation Static Checker & Soundness Theorem -/
 
 def unOpNoAlloc : UnOp → Bool
-  | .not | .f64Neg | .f64Sqrt | .u32ToF64 => true
+  | .not | .strLen | .f64Neg | .f64Sqrt | .u32ToF64 => true
   | .neg => false
   | .arrLen => false
+  | .strFromCode => false
 
 def binOpNoAlloc : BinOp → Bool
-  | .lt | .le | .eq => true
+  | .lt | .le | .eq | .strLt | .strLe => true
   | .u32Add | .u32Sub | .u32Mul | .u32Div | .u32Mod => true
   | .u32And | .u32Or | .u32Xor | .u32Lt | .u32Le => true
   | .f64Add | .f64Sub | .f64Mul | .f64Div | .f64Lt | .f64Le => true
@@ -60,6 +61,8 @@ def exprNoAlloc (allowed : List String) (e : Expr) : Bool :=
   | .bufAllocF64 _ => false
   | .bufGet b i => exprNoAlloc allowed b && exprNoAlloc allowed i
   | .bufLen b => exprNoAlloc allowed b
+  | .strGet s i => exprNoAlloc allowed s && exprNoAlloc allowed i
+  | .strSlice _ _ _ => false
 termination_by sizeOf e
 
 def exprListNoAlloc (allowed : List String) (es : List Expr) : Bool :=
@@ -274,6 +277,20 @@ private theorem evalExpr_noAlloc {prog : Program} {allowed : List String}
     cases hl : Heap.bufLen ha id <;> simp [hl] at hk
     rcases hk with ⟨_, rfl, rfl⟩
     exact seq_noAlloc ih1 ⟨by simp [Cost.seq, Cost.zero], by simp [Cost.seq, Cost.zero], rfl⟩
+  | strGet strE idxE =>
+    simp only [exprNoAlloc, Bool.and_eq_true] at hna
+    simp only [evalExpr] at he
+    rcases evalM_bind_ok he with ⟨sv, ha, ca, ck, h1, hk, rfl⟩
+    have ih1 := evalExpr_noAlloc hclosed fuel heap ha env strE sv ca hna.1 h1
+    cases sv <;> simp at hk
+    rcases evalM_bind_ok hk with ⟨iv, hb, cb, ck2, h2, hk2, rfl⟩
+    have ih2 := evalExpr_noAlloc hclosed fuel ha hb env idxE iv cb hna.2 h2
+    cases iv <;> simp at hk2
+    rename_i us idx
+    cases hg : us[idx.toNat]? <;> simp [hg] at hk2
+    rcases hk2 with ⟨_, rfl, rfl⟩
+    exact seq_noAlloc ih1 (seq_noAlloc ih2 ⟨rfl, rfl, rfl⟩)
+  | strSlice _ _ _ => simp [exprNoAlloc] at hna
 termination_by (fuel, 0, sizeOf e)
 
 private theorem evalExprList_noAlloc {prog : Program} {allowed : List String}
@@ -471,9 +488,9 @@ def exprWithinDepth (dm : DepthMap) (limit : Nat) (e : Expr) : Bool :=
   | .array es => exprListWithinDepth dm limit es
   | .field e' _ | .unOp _ e' | .bufAllocU8 e' | .bufAllocU32 e' | .bufAllocF64 e' | .bufLen e' =>
     exprWithinDepth dm limit e'
-  | .binOp _ l r | .and l r | .or l r | .bufGet l r =>
+  | .binOp _ l r | .and l r | .or l r | .bufGet l r | .strGet l r =>
     exprWithinDepth dm limit l && exprWithinDepth dm limit r
-  | .ite c t f =>
+  | .ite c t f | .strSlice c t f =>
     exprWithinDepth dm limit c && exprWithinDepth dm limit t && exprWithinDepth dm limit f
   | .call fn args =>
     (match dm.get fn with
@@ -724,6 +741,33 @@ private theorem evalExpr_depth {prog : Program} {dm : DepthMap}
     cases hl : Heap.bufLen ha id <;> simp [hl] at hk
     rcases hk with ⟨_, _, rfl⟩
     exact seq_depth ih1 (by simp [Cost.seq, Cost.zero])
+  | strGet strE idxE =>
+    simp only [exprWithinDepth, Bool.and_eq_true] at hd
+    simp only [evalExpr] at he
+    rcases evalM_bind_ok he with ⟨sv, ha, ca, ck, h1, hk, rfl⟩
+    have ih1 := evalExpr_depth hok fuel heap ha env strE sv ca limit hd.1 h1
+    cases sv <;> simp at hk
+    rcases evalM_bind_ok hk with ⟨iv, hb, cb, ck2, h2, hk2, rfl⟩
+    have ih2 := evalExpr_depth hok fuel ha hb env idxE iv cb limit hd.2 h2
+    cases iv <;> simp at hk2
+    rename_i us idx
+    cases hg : us[idx.toNat]? <;> simp [hg] at hk2
+    rcases hk2 with ⟨_, _, rfl⟩
+    exact seq_depth ih1 (seq_depth ih2 (Nat.zero_le _))
+  | strSlice strE loE hiE =>
+    simp only [exprWithinDepth, Bool.and_eq_true] at hd
+    simp only [evalExpr] at he
+    rcases evalM_bind_ok he with ⟨sv, ha, ca, ck, h1, hk, rfl⟩
+    have ih1 := evalExpr_depth hok fuel heap ha env strE sv ca limit hd.1.1 h1
+    cases sv <;> simp at hk
+    rcases evalM_bind_ok hk with ⟨lv, hb, cb, ck2, h2, hk2, rfl⟩
+    have ih2 := evalExpr_depth hok fuel ha hb env loE lv cb limit hd.1.2 h2
+    cases lv <;> simp at hk2
+    rcases evalM_bind_ok hk2 with ⟨hv, hc, cc, ck3, h3, hk3, rfl⟩
+    have ih3 := evalExpr_depth hok fuel hb hc env hiE hv cc limit hd.2 h3
+    cases hv <;> simp at hk3
+    rcases hk3 with ⟨_, _, rfl⟩
+    exact seq_depth ih1 (seq_depth ih2 (seq_depth ih3 (Nat.zero_le _)))
 termination_by (fuel, 0, sizeOf e)
 
 private theorem evalExprList_depth {prog : Program} {dm : DepthMap}

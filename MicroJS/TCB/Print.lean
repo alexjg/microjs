@@ -11,16 +11,26 @@ all operator-precedence and automatic-semicolon-insertion ambiguities.
 
 namespace MicroJS
 
-def escapeJsString (s : String) : String :=
-  s.foldl (fun acc c =>
-    match c with
-    | '\\' => acc ++ "\\\\"
-    | '"'  => acc ++ "\\\""
-    | '\n' => acc ++ "\\n"
-    | '\r' => acc ++ "\\r"
-    | '\t' => acc ++ "\\t"
-    | _    => acc.push c
-  ) ""
+private def hexDigit (n : Nat) : Char :=
+  if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
+
+private def printUtf16Unit (u : UInt16) : String :=
+  let n := u.toNat
+  if n == 0x5C then "\\\\"
+  else if n == 0x22 then "\\\""
+  else if n == 0x0A then "\\n"
+  else if n == 0x0D then "\\r"
+  else if n == 0x09 then "\\t"
+  else if 0x20 ≤ n && n ≤ 0x7E then String.singleton (Char.ofNat n)
+  else
+    let d3 := hexDigit ((n >>> 12) &&& 0xF)
+    let d2 := hexDigit ((n >>> 8) &&& 0xF)
+    let d1 := hexDigit ((n >>> 4) &&& 0xF)
+    let d0 := hexDigit (n &&& 0xF)
+    String.ofList ['\\', 'u', d3, d2, d1, d0]
+
+def printUtf16String (units : List UInt16) : String :=
+  String.join (units.map printUtf16Unit)
 
 private def stripTrailingZeros : Nat → UInt64 → Int → UInt64 × Int
   | 0, m, e => (m, e)
@@ -65,7 +75,7 @@ def printVal : Val → String
     if n < 0 then s!"(-{(-n)}n)" else s!"{n}n"
   | .u32 n => s!"{n.toNat}"
   | .f64 f => printFloat f
-  | .str s => s!"\"{escapeJsString s}\""
+  | .str us => s!"\"{printUtf16String us}\""
   | .arr elems =>
     let inner := String.intercalate ", " (elems.map printVal)
     s!"[{inner}]"
@@ -98,6 +108,8 @@ def printBinOpExpr (op : BinOp) (l r : String) : String :=
   | .f64Le  => s!"(({l}) <= ({r}))"
   | .eq => s!"(({l}) === ({r}))"
   | .strConcat => s!"(({l}) + ({r}))"
+  | .strLt => s!"(({l}) < ({r}))"
+  | .strLe => s!"(({l}) <= ({r}))"
 
 def printExpr : Expr → String
   | .lit v => printVal v
@@ -109,6 +121,8 @@ def printExpr : Expr → String
   | .unOp .neg e => s!"(-({printExpr e}))"
   | .unOp .not e => s!"(!({printExpr e}))"
   | .unOp .arrLen e => s!"BigInt(({printExpr e}).length)"
+  | .unOp .strLen e => s!"((({printExpr e}).length) >>> 0)"
+  | .unOp .strFromCode e => s!"String.fromCharCode(({printExpr e}) & 65535)"
   | .unOp .f64Neg e => s!"(-({printExpr e}))"
   | .unOp .f64Sqrt e => s!"Math.sqrt({printExpr e})"
   | .unOp .u32ToF64 e => s!"({printExpr e})"
@@ -124,6 +138,8 @@ def printExpr : Expr → String
   | .bufAllocF64 len => s!"(new Float64Array({printExpr len}))"
   | .bufGet buf idx => s!"(({printExpr buf})[{printExpr idx}])"
   | .bufLen buf => s!"((({printExpr buf}).length) >>> 0)"
+  | .strGet s i => s!"((({printExpr s}).charCodeAt({printExpr i})) >>> 0)"
+  | .strSlice s lo hi => s!"(({printExpr s}).slice({printExpr lo}, {printExpr hi}))"
 
 private def indentStr (n : Nat) : String :=
   String.ofList (List.replicate (n * 2) ' ')

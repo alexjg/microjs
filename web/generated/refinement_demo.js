@@ -11,3 +11,15 @@ export function sumTo(n) {
   return acc;
 }
 
+export function emojiCodeUnit(idx) {
+  return ((("\ud83d\ude00").charCodeAt(idx)) >>> 0);
+}
+
+export function sliceStr(s, lo, hi) {
+  return ((s).slice(lo, hi));
+}
+
+export function codeUnitToStr(u) {
+  return String.fromCharCode((u) & 65535);
+}
+

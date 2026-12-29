@@ -443,6 +443,34 @@ theorem exprRel_f64Le {prog : Program} {h0 h1 h2 : Heap} {env : Env} {l r : Expr
     ExprRel prog h0 env (.binOp .f64Le l r) (.bool (decide (a ≤ b))) h2 :=
   exprRel_binOp hl hr rfl
 
+theorem exprRel_strLen {prog : Program} {h0 h1 : Heap} {env : Env} {e : Expr} {us : List UInt16}
+    (he : ExprRel prog h0 env e (.str us) h1) :
+    ExprRel prog h0 env (.unOp .strLen e) (.u32 (UInt32.ofNat us.length)) h1 :=
+  exprRel_unOp he rfl
+
+theorem exprRel_strFromCode {prog : Program} {h0 h1 : Heap} {env : Env} {e : Expr} {n : UInt32}
+    (he : ExprRel prog h0 env e (.u32 n) h1) :
+    ExprRel prog h0 env (.unOp .strFromCode e) (.str [UInt16.ofNat n.toNat]) h1 :=
+  exprRel_unOp he rfl
+
+theorem exprRel_strConcat {prog : Program} {h0 h1 h2 : Heap} {env : Env}
+    {l r : Expr} {a b : List UInt16}
+    (hl : ExprRel prog h0 env l (.str a) h1) (hr : ExprRel prog h1 env r (.str b) h2) :
+    ExprRel prog h0 env (.binOp .strConcat l r) (.str (a ++ b)) h2 :=
+  exprRel_binOp hl hr rfl
+
+theorem exprRel_strLt {prog : Program} {h0 h1 h2 : Heap} {env : Env}
+    {l r : Expr} {a b : List UInt16}
+    (hl : ExprRel prog h0 env l (.str a) h1) (hr : ExprRel prog h1 env r (.str b) h2) :
+    ExprRel prog h0 env (.binOp .strLt l r) (.bool (utf16Lt a b)) h2 :=
+  exprRel_binOp hl hr rfl
+
+theorem exprRel_strLe {prog : Program} {h0 h1 h2 : Heap} {env : Env}
+    {l r : Expr} {a b : List UInt16}
+    (hl : ExprRel prog h0 env l (.str a) h1) (hr : ExprRel prog h1 env r (.str b) h2) :
+    ExprRel prog h0 env (.binOp .strLe l r) (.bool (utf16Le a b)) h2 :=
+  exprRel_binOp hl hr rfl
+
 theorem exprRel_and_false {prog : Program} {h0 h1 : Heap} {env : Env} {l r : Expr}
     (hl : ExprRel prog h0 env l (.bool false) h1) :
     ExprRel prog h0 env (.and l r) (.bool false) h1 := by
@@ -563,6 +591,36 @@ theorem exprRel_bufLen {prog : Program} {h0 h1 : Heap} {env : Env}
     ExprRel prog h0 env (.bufLen bufE) (.u32 n) h1 := by
   rcases hbuf with ⟨f, c, hf⟩
   exact ⟨f, _, by simp [evalExpr, hf, hlen]; rfl⟩
+
+theorem exprRel_strGet {prog : Program} {h0 h1 h2 : Heap} {env : Env}
+    {strE idxE : Expr} {us : List UInt16} {idx : UInt32} {u : UInt16}
+    (hstr : ExprRel prog h0 env strE (.str us) h1)
+    (hidx : ExprRel prog h1 env idxE (.u32 idx) h2)
+    (hget : us[idx.toNat]? = some u) :
+    ExprRel prog h0 env (.strGet strE idxE) (.u32 u.toUInt32) h2 := by
+  rcases hstr with ⟨f1, c1, h1'⟩
+  rcases hidx with ⟨f2, c2, h2'⟩
+  exact ⟨max f1 f2, _, by
+    simp [evalExpr, evalExpr_mono (Nat.le_max_left f1 f2) h1',
+          evalExpr_mono (Nat.le_max_right f1 f2) h2', hget]; rfl⟩
+
+theorem exprRel_strSlice {prog : Program} {h0 h1 h2 h3 : Heap} {env : Env}
+    {strE loE hiE : Expr} {us : List UInt16} {lo hi : UInt32}
+    (hstr : ExprRel prog h0 env strE (.str us) h1)
+    (hlo : ExprRel prog h1 env loE (.u32 lo) h2)
+    (hhi : ExprRel prog h2 env hiE (.u32 hi) h3) :
+    ExprRel prog h0 env (.strSlice strE loE hiE)
+      (.str ((us.drop lo.toNat).take (hi.toNat - lo.toNat))) h3 := by
+  rcases hstr with ⟨f1, c1, h1'⟩
+  rcases hlo with ⟨f2, c2, h2'⟩
+  rcases hhi with ⟨f3, c3, h3'⟩
+  let fm := max f1 (max f2 f3)
+  have hf1 : f1 ≤ fm := Nat.le_max_left _ _
+  have hf2 : f2 ≤ fm := Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _)
+  have hf3 : f3 ≤ fm := Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _)
+  exact ⟨fm, _, by
+    simp [evalExpr, evalExpr_mono hf1 h1', evalExpr_mono hf2 h2',
+          evalExpr_mono hf3 h3']; rfl⟩
 
 /-! ### 6. Compositional Statement & Sequencing Rules -/
 

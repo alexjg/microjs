@@ -21,7 +21,7 @@ namespace MicroJS
     - `int`   ↔ JS `BigInt` (`0n`, `1n`, `-5n`, ...) — exact arbitrary-precision integers
     - `u32`   ↔ JS `Number` masked with `>>> 0` — unboxed unsigned 32-bit integer (0 heap alloc)
     - `f64`   ↔ JS `Number` — IEEE-754 `binary64` floating-point number (0 heap alloc)
-    - `str`   ↔ JS `string`
+    - `str`   ↔ JS `string` — ordered sequence of UTF-16 code units (ECMA-262 §6.1.4)
     - `arr`   ↔ JS `Array` (`[v0, v1, ...]`) — immutable structs, tuples, tagged ADTs
     - `buf`   ↔ handle to a fixed-size `Uint8Array`, `Uint32Array`, or `Float64Array` in `Heap`
 -/
@@ -31,10 +31,37 @@ inductive Val where
   | int (n : Int)
   | u32 (n : UInt32)
   | f64 (f : Float)
-  | str (s : String)
+  | str (units : List UInt16)
   | arr (elems : List Val)
   | buf (id : Nat)
   deriving BEq, Repr, Inhabited
+
+/-- Encode a Unicode scalar value (`Char`) into 1 or 2 UTF-16 code units. -/
+def charToUtf16 (c : Char) : List UInt16 :=
+  let cp := c.toNat
+  if cp < 0x10000 then
+    [UInt16.ofNat cp]
+  else
+    let u := cp - 0x10000
+    [UInt16.ofNat (0xD800 + (u >>> 10)), UInt16.ofNat (0xDC00 + (u &&& 0x3FF))]
+
+/-- Encode a Lean `String` into its exact sequence of UTF-16 code units (ECMA-262 §6.1.4). -/
+def strToUtf16 (s : String) : List UInt16 :=
+  s.toList.flatMap charToUtf16
+
+/-- Lexicographic `<` on UTF-16 code-unit sequences (matches JS `a < b` on strings). -/
+def utf16Lt : List UInt16 → List UInt16 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs =>
+    if a < b then true
+    else if b < a then false
+    else utf16Lt as bs
+
+/-- Lexicographic `<=` on UTF-16 code-unit sequences (matches JS `a <= b` on strings). -/
+def utf16Le (a b : List UInt16) : Bool :=
+  !(utf16Lt b a)
 
 /-- Fixed-size typed buffers stored on the heap (`Uint8Array`, `Uint32Array`, or `Float64Array`). -/
 inductive Buf where
@@ -128,9 +155,11 @@ inductive BinOp where
   | f64Div     -- (a / b)  (IEEE-754: 1/0 = Infinity, 0/0 = NaN)
   | f64Lt      -- (a < b)
   | f64Le      -- (a <= b)
-  -- Primitive equality & string concatenation
+  -- Primitive equality & UTF-16 string ops
   | eq         -- Primitive === Primitive (disallowed on arrays, buffers, u32/f64 mix)
   | strConcat  -- String + String
+  | strLt      -- String < String (UTF-16 code-unit lexicographic order, 0 alloc)
+  | strLe      -- String <= String (UTF-16 code-unit lexicographic order, 0 alloc)
   deriving BEq, DecidableEq, Repr
 
 /-- Unary operators. -/
@@ -138,6 +167,8 @@ inductive UnOp where
   | neg      -- -BigInt
   | not      -- !Boolean
   | arrLen   -- BigInt(Array.length)
+  | strLen      -- (String.length >>> 0) -> u32 (UTF-16 code units, 0 alloc)
+  | strFromCode -- String.fromCharCode(u & 65535) -> 1-unit UTF-16 string
   | f64Neg   -- -Number (IEEE-754 sign flip, including -0.0)
   | f64Sqrt  -- Math.sqrt(Number) (IEEE-754 exact sqrt)
   | u32ToF64 -- Exact embedding of UInt32 into IEEE-754 binary64 (JS identity)
@@ -160,6 +191,8 @@ inductive Expr where
   | bufAllocF64 (len : Expr)                -- new Float64Array(len)
   | bufGet (buf idx : Expr)                 -- (buf[idx])  -> u32 or f64 (0 alloc)
   | bufLen (buf : Expr)                     -- (buf.length >>> 0) -> u32 (0 alloc)
+  | strGet (str idx : Expr)                 -- (str.charCodeAt(idx) >>> 0) -> u32 (0 alloc)
+  | strSlice (str lo hi : Expr)             -- str.slice(lo, hi) -> str
   deriving BEq, Repr
 
 /-- Statements in MicroJS. -/
@@ -239,6 +272,8 @@ def evalUnOp (op : UnOp) (v : Val) : EvalResult (Val × Cost) :=
   | .arrLen, .arr xs =>
     let n := Int.ofNat xs.length
     .ok (.int n, { allocWords := bigintWords n })
+  | .strLen, .str us => .ok (.u32 (UInt32.ofNat us.length), Cost.zero)
+  | .strFromCode, .u32 n => .ok (.str [UInt16.ofNat n.toNat], { allocWords := 2 })
   | .f64Neg, .f64 a => .ok (.f64 (-a), Cost.zero)
   | .f64Sqrt, .f64 a => .ok (.f64 a.sqrt, Cost.zero)
   | .u32ToF64, .u32 n => .ok (.f64 n.toFloat, Cost.zero)
@@ -293,6 +328,8 @@ def evalBinOp (op : BinOp) (l r : Val) : EvalResult (Val × Cost) :=
   | .strConcat, .str a, .str b =>
     let s := a ++ b
     .ok (.str s, { allocWords := 1 + s.length })
+  | .strLt, .str a, .str b => .ok (.bool (utf16Lt a b), Cost.zero)
+  | .strLe, .str a, .str b => .ok (.bool (utf16Le a b), Cost.zero)
   | _, _, _ => .err "type error in binary operator"
 
 def Program.findFn (prog : Program) (name : String) : Option FnDef :=
@@ -444,6 +481,28 @@ def evalExpr (prog : Program) (fuel : Nat) (env : Env) (e : Expr) : EvalM Val :=
       | some n => pure (.u32 n)
       | none => EvalM.err "invalid buffer handle"
     | _ => EvalM.err "bufLen requires buffer handle"
+  | .strGet strE idxE => do
+    match ← evalExpr prog fuel env strE with
+    | .str us =>
+      match ← evalExpr prog fuel env idxE with
+      | .u32 idx =>
+        match us[idx.toNat]? with
+        | some u => pure (.u32 u.toUInt32)
+        | none => EvalM.err "string index out of bounds"
+      | _ => EvalM.err "strGet requires u32 index"
+    | _ => EvalM.err "strGet requires string"
+  | .strSlice strE loE hiE => do
+    match ← evalExpr prog fuel env strE with
+    | .str us =>
+      match ← evalExpr prog fuel env loE with
+      | .u32 lo =>
+        match ← evalExpr prog fuel env hiE with
+        | .u32 hi =>
+          let sub := (us.drop lo.toNat).take (hi.toNat - lo.toNat)
+          EvalM.chargeWords (1 + sub.length) (.str sub)
+        | _ => EvalM.err "strSlice requires u32 end index"
+      | _ => EvalM.err "strSlice requires u32 start index"
+    | _ => EvalM.err "strSlice requires string"
 termination_by (fuel, 0, sizeOf e)
 
 def evalExprList (prog : Program) (fuel : Nat) (env : Env) (es : List Expr) : EvalM (List Val) :=

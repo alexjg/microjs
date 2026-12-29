@@ -6,7 +6,7 @@ import {
   handleReqInPlace,
   processBatchInPlace,
 } from "./generated/zero_alloc.js";
-import { sumTo } from "./generated/refinement_demo.js";
+import { sumTo, emojiCodeUnit, sliceStr, codeUnitToStr } from "./generated/refinement_demo.js";
 import {
   initF64Buf,
   dotProductF64,
@@ -22,7 +22,14 @@ const t0 = performance.now();
 const sum = sumTo(n);
 const t1 = performance.now();
 assert.equal(sum, (n * (n + 1n)) / 2n);
-console.log(`  sumTo(100_000n) = ${sum} in ${(t1 - t0).toFixed(2)} ms`);
+assert.equal(emojiCodeUnit(0), 0xd83d);
+assert.equal(emojiCodeUnit(1), 0xde00);
+assert.equal(sliceStr("hello 😀 world", 6, 8), "😀");
+assert.equal(sliceStr("abc", 2, 1), "");
+assert.equal(codeUnitToStr(0xfffd), "\ufffd");
+assert.equal(codeUnitToStr(0xd83d) + codeUnitToStr(0xde00), "😀");
+assert.equal(codeUnitToStr(0x10041), "A");
+console.log(`  sumTo(100_000n) = ${sum} in ${(t1 - t0).toFixed(2)} ms (UTF-16 emoji & slice assertions passed!)`);
 
 // --- 2. Level-2 Zero-Allocation Fixed-Buffer Rate Limiter ---
 

@@ -45,7 +45,7 @@ instance : ToJS Float where
   encode f := .f64 f
 
 instance : ToJS String where
-  encode s := .str s
+  encode s := .str (strToUtf16 s)
 
 instance [ToJS α] [ToJS β] : ToJS (α × β) where
   encode p := .arr [encode p.1, encode p.2]

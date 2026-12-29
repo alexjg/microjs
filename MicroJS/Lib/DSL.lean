@@ -15,7 +15,8 @@ Special identifiers in expressions:
   `u32Div(a,b)`, `u32Mod(a,b)`, `u32And(a,b)`, `u32Or(a,b)`, `u32Xor(a,b)`,
   `u32Lt(a,b)`, `u32Le(a,b)`, `f64Add(a,b)`, `f64Sub(a,b)`, `f64Mul(a,b)`,
   `f64Div(a,b)`, `f64Lt(a,b)`, `f64Le(a,b)`, `f64Neg(a)`, `f64Sqrt(a)`,
-  `u32ToF64(a)`, `strCat(a,b)`, `bufAllocU8(n)`, `bufAllocU32(n)`,
+  `u32ToF64(a)`, `strCat(a,b)`, `strLen(s)`, `strGet(s,i)`, `strSlice(s,lo,hi)`,
+  `strLt(a,b)`, `strLe(a,b)`, `bufAllocU8(n)`, `bufAllocU32(n)`,
   `bufAllocF64(n)`, `bufGet(b,i)`, `bufLen(b)`. Any other `f(args...)` is a
   `MicroJS.Expr.call`.
 -/
@@ -74,7 +75,7 @@ syntax "mjs_fn" ident "(" ident,* ")" "{" mjs_stmt* "}" : term
 macro_rules
   | `(mjs_expr($n:num)) => `(MicroJS.Expr.lit (MicroJS.Val.int ($n : Int)))
   | `(mjs_expr($f:scientific)) => `(MicroJS.Expr.lit (MicroJS.Val.f64 ($f : Float)))
-  | `(mjs_expr($s:str)) => `(MicroJS.Expr.lit (MicroJS.Val.str $s))
+  | `(mjs_expr($s:str)) => `(MicroJS.Expr.lit (MicroJS.Val.str (MicroJS.strToUtf16 $s)))
   | `(mjs_expr($x:ident)) =>
     match x.getId.toString with
     | "null"  => `(MicroJS.Expr.lit MicroJS.Val.null)
@@ -124,6 +125,12 @@ macro_rules
     | "f64Lt",  [l, r] => `(MicroJS.Expr.binOp .f64Lt  mjs_expr($l) mjs_expr($r))
     | "f64Le",  [l, r] => `(MicroJS.Expr.binOp .f64Le  mjs_expr($l) mjs_expr($r))
     | "strCat", [l, r] => `(MicroJS.Expr.binOp .strConcat mjs_expr($l) mjs_expr($r))
+    | "strLt",  [l, r] => `(MicroJS.Expr.binOp .strLt     mjs_expr($l) mjs_expr($r))
+    | "strLe",  [l, r] => `(MicroJS.Expr.binOp .strLe     mjs_expr($l) mjs_expr($r))
+    | "strLen", [s] => `(MicroJS.Expr.unOp .strLen mjs_expr($s))
+    | "strFromCode", [u] => `(MicroJS.Expr.unOp .strFromCode mjs_expr($u))
+    | "strGet", [s, i] => `(MicroJS.Expr.strGet mjs_expr($s) mjs_expr($i))
+    | "strSlice", [s, lo, hi] => `(MicroJS.Expr.strSlice mjs_expr($s) mjs_expr($lo) mjs_expr($hi))
     | fnName, _ =>
       let fs := Lean.Syntax.mkStrLit fnName
       let as ← elems.mapM fun a => `(mjs_expr($a))

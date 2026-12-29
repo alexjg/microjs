@@ -24,6 +24,10 @@ import Examples
 #print axioms Examples.ZeroAllocLimiter.ZeroAllocJS.processBatchInPlace_stack_bound
 #print axioms Examples.RefinementDemo.sumTo_refines_spec
 #print axioms Examples.RefinementDemo.sumToProg_wellFormed
+#print axioms Examples.RefinementDemo.emojiCodeUnit_high
+#print axioms Examples.RefinementDemo.emojiCodeUnit_low
+#print axioms Examples.RefinementDemo.sliceStr_correct
+#print axioms Examples.RefinementDemo.codeUnitToStr_correct
 #print axioms Examples.FloatSignal.FloatBufJS.initF64Buf_correct
 #print axioms Examples.FloatSignal.FloatBufJS.dotProductF64_correct
 #print axioms Examples.FloatSignal.FloatBufJS.dotProductF64_zero_alloc

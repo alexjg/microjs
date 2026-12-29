@@ -33,7 +33,22 @@ def sumToFn : FnDef :=
     return acc;
   }
 
-def sumToProg : Program := [sumToFn]
+def emojiCodeUnitFn : FnDef :=
+  mjs_fn emojiCodeUnit (idx) {
+    return strGet("😀", idx);
+  }
+
+def sliceStrFn : FnDef :=
+  mjs_fn sliceStr (s, lo, hi) {
+    return strSlice(s, lo, hi);
+  }
+
+def codeUnitToStrFn : FnDef :=
+  mjs_fn codeUnitToStr (u) {
+    return strFromCode(u);
+  }
+
+def sumToProg : Program := [sumToFn, emojiCodeUnitFn, sliceStrFn, codeUnitToStrFn]
 
 /-! ### 3. Static Strict-Mode Well-Formedness Checks -/
 
@@ -124,5 +139,36 @@ theorem sumTo_refines_spec (n : Nat) :
   apply stmtsRel_cons_cont hwhile
   apply stmtsRel_singleton
   exact stmtRel_ret (exprRel_var (by simp))
+
+/-- `"😀"` encodes to the exact UTF-16 surrogate pair `[0xD83D, 0xDE00]`,
+    matching JavaScript's `charCodeAt(0)` and `charCodeAt(1)`. -/
+theorem emojiCodeUnit_high :
+    EvalFn sumToProg "emojiCodeUnit" [.u32 0] (.u32 0xD83D) := by
+  apply evalFn_of_callRel
+  apply callRel_of_body (f := emojiCodeUnitFn) rfl rfl
+  apply stmtsRel_singleton
+  exact stmtRel_ret (exprRel_strGet (u := 0xD83D) exprRel_lit (exprRel_var rfl) rfl)
+
+theorem emojiCodeUnit_low :
+    EvalFn sumToProg "emojiCodeUnit" [.u32 1] (.u32 0xDE00) := by
+  apply evalFn_of_callRel
+  apply callRel_of_body (f := emojiCodeUnitFn) rfl rfl
+  apply stmtsRel_singleton
+  exact stmtRel_ret (exprRel_strGet (u := 0xDE00) exprRel_lit (exprRel_var rfl) rfl)
+
+theorem sliceStr_correct (us : List UInt16) (lo hi : UInt32) :
+    EvalFn sumToProg "sliceStr" [.str us, .u32 lo, .u32 hi]
+      (.str ((us.drop lo.toNat).take (hi.toNat - lo.toNat))) := by
+  apply evalFn_of_callRel
+  apply callRel_of_body (f := sliceStrFn) rfl rfl
+  apply stmtsRel_singleton
+  exact stmtRel_ret (exprRel_strSlice (exprRel_var rfl) (exprRel_var rfl) (exprRel_var rfl))
+
+theorem codeUnitToStr_correct (u : UInt32) :
+    EvalFn sumToProg "codeUnitToStr" [.u32 u] (.str [UInt16.ofNat u.toNat]) := by
+  apply evalFn_of_callRel
+  apply callRel_of_body (f := codeUnitToStrFn) rfl rfl
+  apply stmtsRel_singleton
+  exact stmtRel_ret (exprRel_strFromCode (exprRel_var rfl))
 
 end Examples.RefinementDemo

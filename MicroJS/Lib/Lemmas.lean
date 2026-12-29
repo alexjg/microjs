@@ -153,6 +153,29 @@ theorem evalExpr_mono {prog : Program} {fuel₁ fuel₂ : Nat} {heap heap' : Hea
     simp only [evalExpr] at h ⊢
     rcases evalM_bind_ok h with ⟨bv, h1, c1, c2, hb, hk, rfl⟩
     exact evalM_bind_intro (evalExpr_mono hle hb) hk
+  | strGet strE idxE =>
+    simp only [evalExpr] at h ⊢
+    rcases evalM_bind_ok h with ⟨sv, h1, c1, c2, hs, hk, rfl⟩
+    refine evalM_bind_intro (evalExpr_mono hle hs) ?_
+    cases sv with
+    | str us =>
+      rcases evalM_bind_ok hk with ⟨iv, h2, c2a, c2b, hi, hk2, rfl⟩
+      exact evalM_bind_intro (evalExpr_mono hle hi) hk2
+    | _ => exact hk
+  | strSlice strE loE hiE =>
+    simp only [evalExpr] at h ⊢
+    rcases evalM_bind_ok h with ⟨sv, h1, c1, c2, hs, hk, rfl⟩
+    refine evalM_bind_intro (evalExpr_mono hle hs) ?_
+    cases sv with
+    | str us =>
+      rcases evalM_bind_ok hk with ⟨lv, h2, c2a, c2b, hlo, hk2, rfl⟩
+      refine evalM_bind_intro (evalExpr_mono hle hlo) ?_
+      cases lv with
+      | u32 lo =>
+        rcases evalM_bind_ok hk2 with ⟨hv, h3, c3a, c3b, hhi, hk3, rfl⟩
+        exact evalM_bind_intro (evalExpr_mono hle hhi) hk3
+      | _ => exact hk2
+    | _ => exact hk
 termination_by (fuel₁, 0, sizeOf e)
 
 theorem evalExprList_mono {prog : Program} {fuel₁ fuel₂ : Nat} {heap heap' : Heap}

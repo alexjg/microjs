@@ -53,7 +53,7 @@ export function clamp(x, lo, hi) {
 
 Becuase `MicroJS` works by embedding a small subset of Javascript into Lean,
 you need to check that the embedding is correct. The code you need to read is
-in `MicroJS/TCB` (~870 lines total).
+in `MicroJS/TCB` (~940 lines total).
 
 - `MicroJS/TCB/Semantics.lean` — the AST, big-step operational semantics, and
   `Cost` model.
